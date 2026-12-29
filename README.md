@@ -9,8 +9,8 @@ A mod for the PC version of **Sonic Heroes** (`Tsonic_win.exe`) that adds a firs
 - **Free flight** of the team leader in any level: movement in any direction relative to the camera view, flying through walls and outside the level.
 - **First-person view**: the camera is placed at the character's position and rotated with the mouse (yaw/pitch look), the mouse cursor is hidden while flying.
 - **Smooth acceleration/braking** — speed changes are not instant.
-- **Flight speed adjustment** with keys `1`–`9` (from 1x to 20x).
-- **Character invisibility** (experimental): the render-hook code is present in the mod, but in practice the characters remain visible — does not affect gameplay.
+- **Flight speed adjustment** with keys `1`–`9` and `0` (from 1x to 60x; `0` = 3x the `9` speed).
+- **Character invisibility**: while free flight is active in a stage, the character models and their shadows are not drawn.
 - **Immunity to deadly surfaces below the level**: while flight is enabled, the character does not die from death collisions (`xx.cl`) below the level. At the same time **the Goal Ring keeps working** — the level can be completed as usual. When flight is turned off or you leave the level, normal death from falling returns.
 - The mode state is not saved: after restarting the game, flight is disabled again.
 
@@ -51,10 +51,10 @@ After entering, the log (`SonicHeroes.FreeFlight.log`) records `free flight ENAB
 | Strafe left / right | **←** / **→** |
 | Ascend | **Space** (Jump) or **LMB** |
 | Descend | **X** (Action) or **RMB** |
-| Flight speed | **1** — 1.0x, **2** — 1.25x, **3** — 1.5x, **4** — 1.75x, **5** — 2.0x, **6** — 2.5x, **7** — 3.0x, **8** — 10x, **9** — 20x (top-row digits or NumPad) |
+| Flight speed | **1** — 1.0x, **2** — 1.25x, **3** — 1.5x, **4** — 1.75x, **5** — 2.0x, **6** — 2.5x, **7** — 3.0x, **8** — 10x, **9** — 20x, **0** — 60x (top-row digits or NumPad) |
 | Exit the mode | The same sequence on the File Select screen |
 
-Base flight parameters: horizontal speed 42 units/s, vertical (Space/X, LMB/RMB) 30 units/s, mouse sensitivity 0.0022 rad/pixel. The speed multiplier `1`–`9` applies to all speed components.
+Base flight parameters: horizontal speed 42 units/s, vertical (Space/X, LMB/RMB) 30 units/s, mouse sensitivity 0.0022 rad/pixel. The speed multiplier `1`–`9`, `0` applies to all speed components.
 
 > Mouse: LMB = ascend, RMB = descend work only when flight mode is active in a level and only inside the game window.
 
@@ -129,7 +129,7 @@ The output is `SonicHeroes.FreeFlight.asi` and `SonicHeroes.FreeFlightMouse.asi`
 ## Known limitations
 
 - The mod is tied to a specific version of `Tsonic_win.exe` (addresses and byte signatures are checked at load time; on mismatch the hooks are not installed and the log will contain `init: failed to install one or more hooks`). A different EXE version will require recalculating the addresses.
-- Hiding character models does not work in the current version (the character remains visible) — it does not affect flight or other features.
+- Character invisibility only applies in a stage while free flight is active; in menus and on the team selection screen the character models are still shown.
 - The mode is not saved between game launches.
 - The mod has not been tested in network/multiplayer modes or on other versions of the game.
 
@@ -147,8 +147,8 @@ The output is `SonicHeroes.FreeFlight.asi` and `SonicHeroes.FreeFlightMouse.asi`
 - **Свободный полёт** лидера команды в любом уровне: движение в любом направлении по взгляду камеры, полёт сквозь стены и за пределы уровня.
 - **Вид от первого лица**: камера ставится на место персонажа и вращается мышью (обзор по yaw/pitch), курсор мыши на время полёта скрывается.
 - **Плавное ускорение/торможение** — скорость меняется не рывком.
-- **Регулировка скорости полёта** клавишами `1`–`9` (от 1x до 20x).
-- **Невидимость персонажей** (экспериментально): код перехвата отрисовки в моде есть, но на практике персонажи остаются видимыми — на геймплей не влияет.
+- **Регулировка скорости полёта** клавишами `1`–`9` и `0` (от 1x до 60x; `0` = в 3 раза быстрее `9`).
+- **Невидимость персонажей**: пока полёт активен в уровне, модели персонажей и их тени не отрисовываются.
 - **Иммунитет к смертельным поверхностям под уровнем**: пока полёт включён, персонаж не умирает от death-коллизий (`xx.cl`) под уровнем. При этом **конечное кольцо (Goal Ring) продолжает работать** — уровень можно завершить как обычно. При выключении полёта/выходе из уровня обычная смерть от падения возвращается.
 - Состояние режима не сохраняется: после перезапуска игры полёт снова выключен.
 
@@ -189,10 +189,10 @@ The output is `SonicHeroes.FreeFlight.asi` and `SonicHeroes.FreeFlightMouse.asi`
 | Стрейф влево / вправо | **←** / **→** |
 | Подъём | **Пробел** (Jump) или **ЛКМ** |
 | Спуск | **X** (Action) или **ПКМ** |
-| Скорость полёта | **1** — 1.0x, **2** — 1.25x, **3** — 1.5x, **4** — 1.75x, **5** — 2.0x, **6** — 2.5x, **7** — 3.0x, **8** — 10x, **9** — 20x (основные цифры или NumPad) |
+| Скорость полёта | **1** — 1.0x, **2** — 1.25x, **3** — 1.5x, **4** — 1.75x, **5** — 2.0x, **6** — 2.5x, **7** — 3.0x, **8** — 10x, **9** — 20x, **0** — 60x (основные цифры или NumPad) |
 | Выход из режима | Та же последовательность на экране выбора файла сохранения |
 
-Базовые параметры полёта: горизонтальная скорость 42 ед./с, вертикальная (Пробел/X, ЛКМ/ПКМ) 30 ед./с, чувствительность мыши 0.0022 рад/пиксель. Множитель скорости `1`–`9` применяется ко всем составляющим скорости.
+Базовые параметры полёта: горизонтальная скорость 42 ед./с, вертикальная (Пробел/X, ЛКМ/ПКМ) 30 ед./с, чувствительность мыши 0.0022 рад/пиксель. Множитель скорости `1`–`9`, `0` применяется ко всем составляющим скорости.
 
 > Мышь: ЛКМ = подъём, ПКМ = спуск работают только когда режим полёта активен в уровне и только в окне игры.
 
@@ -267,6 +267,6 @@ build.bat
 ## Известные ограничения
 
 - Мод привязан к конкретной версии `Tsonic_win.exe` (адреса и байтовые сигнатуры проверяются при загрузке; при несовпадении хуки не ставятся, в логе будет `init: failed to install one or more hooks`). Для другой версии EXE потребуется пересчёт адресов.
-- Скрытие моделей персонажей в текущей версии не работает (персонаж остаётся видимым) — на полёт и остальные функции не влияет.
+- Невидимость персонажей действует только в уровне при активном полёте; в меню и на экране выбора команды модели персонажей по-прежнему видны.
 - Режим не сохраняется между запусками игры.
 - В сетевых/мультиплеерных режимах и на других версиях игры мод не проверялся.
