@@ -10,7 +10,7 @@ A mod for the PC version of **Sonic Heroes** (`Tsonic_win.exe`) that adds a firs
 - **First-person view**: the camera is placed at the character's position and rotated with the mouse (yaw/pitch look), the mouse cursor is hidden while flying.
 - **Smooth acceleration/braking** — speed changes are not instant.
 - **Flight speed adjustment** with keys `1`–`9` and `0` (from 1x to 60x; `0` = 3x the `9` speed).
-- **Character invisibility**: while free flight is active in a stage, the character models and their shadows are not drawn.
+- **Character invisibility**: while free flight is active in a stage, the character models, their shadows and the shimmering aura/sphere effect around them are not drawn.
 - **Immunity to deadly surfaces below the level**: while flight is enabled, the character does not die from death collisions (`xx.cl`) below the level. At the same time **the Goal Ring keeps working** — the level can be completed as usual. When flight is turned off or you leave the level, normal death from falling returns.
 - The mode state is not saved: after restarting the game, flight is disabled again.
 
@@ -148,7 +148,7 @@ The output is `SonicHeroes.FreeFlight.asi` and `SonicHeroes.FreeFlightMouse.asi`
 - **Вид от первого лица**: камера ставится на место персонажа и вращается мышью (обзор по yaw/pitch), курсор мыши на время полёта скрывается.
 - **Плавное ускорение/торможение** — скорость меняется не рывком.
 - **Регулировка скорости полёта** клавишами `1`–`9` и `0` (от 1x до 60x; `0` = в 3 раза быстрее `9`).
-- **Невидимость персонажей**: пока полёт активен в уровне, модели персонажей и их тени не отрисовываются.
+- **Невидимость персонажей**: пока полёт активен в уровне, модели персонажей, их тени и переливающийся эффект-сфера вокруг них не отрисовываются.
 - **Иммунитет к смертельным поверхностям под уровнем**: пока полёт включён, персонаж не умирает от death-коллизий (`xx.cl`) под уровнем. При этом **конечное кольцо (Goal Ring) продолжает работать** — уровень можно завершить как обычно. При выключении полёта/выходе из уровня обычная смерть от падения возвращается.
 - Состояние режима не сохраняется: после перезапуска игры полёт снова выключен.
 

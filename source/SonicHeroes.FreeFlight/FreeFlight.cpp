@@ -56,11 +56,18 @@ enum : uint32_t
     RVA_PLAYER_OBJECTS  = 0xA4B1B0 - 0x400000, // TObjOldPlayer*[8] - active player objects
     RVA_WORLD_ATOMIC_CALL1 = 0x66A319 - 0x400000, // RpWorldRender sector callback: call [esi+0x48] + add esp,4
     RVA_WORLD_ATOMIC_CALL2 = 0x66A373 - 0x400000, // same, second atomic list
+    RVA_EFFECT_RENDER   = 0x62F9A0 - 0x400000, // character effect renderer (jump aura/sphere) called from TDisp
 };
 // Atomic callbacks are also invoked directly by the world renderer for atomics
 // attached to world sectors (0x66A319 / 0x66A373), bypassing RpClumpRender.
 // These six bytes cover both the indirect call and the following "add esp, 4".
 static const uint8_t kAtomicCallOrig[6] = { 0xFF, 0x56, 0x48, 0x83, 0xC4, 0x04 };
+// Entry of the TDisp effect renderer 0x62F9A0:
+//   sub esp, 0x20; push ebp; mov ebp, dword ptr [esp+0x28]
+// It is called from TObjSonic/Miles/Knuckles::TDisp as
+//   push <effect struct>; call 0x62F9A0 (callee cleans the arg with ret 4)
+// with the clump index passed in EAX.
+static const uint8_t kEffectRenderOrig[8] = { 0x83, 0xEC, 0x20, 0x55, 0x8B, 0x6C, 0x24, 0x28 };
 
 // Character model render helpers that are jumped to at the end of the player
 // Disp functions (TObjSonic::Disp, TObjMiles::Disp, TObjKnuckles::Disp) through
@@ -268,6 +275,7 @@ static volatile uintptr_t g_diagLastClump = 0;
 static volatile uintptr_t g_diagLastDispObj = 0;
 static volatile LONG g_diagAtomCalls = 0;
 static volatile LONG g_diagAtomSkipped = 0;
+static volatile LONG g_diagEffectCalls = 0;
 static DWORD g_diagLastLogTick = 0;
 struct DiagStat { uintptr_t key; uintptr_t caller; LONG count; };
 static DiagStat g_diagMatchedCallers[12];
@@ -569,10 +577,11 @@ static void WriteDiag()
 
     char buf[1400];
     int n = wsprintfA(buf,
-        "diag: clumpRender calls=%ld matches=%ld last=%08X | dispRender calls=%ld skipped=%ld lastObj=%08X | atomRender calls=%ld skipped=%ld hiddenAtomics=%d | hidden=%d players=%08X,%08X,%08X | matchedByCaller=",
+        "diag: clumpRender calls=%ld matches=%ld last=%08X | dispRender calls=%ld skipped=%ld lastObj=%08X | atomRender calls=%ld skipped=%ld hiddenAtomics=%d | effRender skipped=%ld | hidden=%d players=%08X,%08X,%08X | matchedByCaller=",
         (long)g_diagRenderCalls, (long)g_diagRenderMatches, (unsigned)g_diagLastClump,
         (long)g_diagDispCalls, (long)g_diagDispSkipped, (unsigned)g_diagLastDispObj,
         (long)g_diagAtomCalls, (long)g_diagAtomSkipped, g_hiddenAtomicCount,
+        (long)g_diagEffectCalls,
         g_hiddenClumpCount,
         (unsigned)Rd32(g_base + RVA_PLAYER_OBJECTS),
         (unsigned)Rd32(g_base + RVA_PLAYER_OBJECTS + 4),
@@ -662,6 +671,7 @@ static void WriteDiag()
     g_diagDispSkipped = 0;
     g_diagAtomCalls = 0;
     g_diagAtomSkipped = 0;
+    g_diagEffectCalls = 0;
     g_diagMatchedCallerCount = 0;
     for (int i = 0; i < 256; ++i)
     {
@@ -713,6 +723,19 @@ static int AtomicRenderFilterHook(uintptr_t atomic)
         }
     }
     return 1;
+}
+
+// Hook for the character effect renderer 0x62F9A0 (called from TDisp).  It draws
+// the translucent shimmering sphere/aura clumps around the characters (e.g.
+// while jumping).  Returns 1 to let the original draw them, or 0 to skip.
+static int EffectRenderFilterHook()
+{
+    if (!g_base || !g_enabled)
+        return 1;
+    if ((int)Rd32(g_base + RVA_GAME_STATE) != 5)
+        return 1;
+    g_diagEffectCalls++;
+    return 0;
 }
 
 // Hook for RpClumpRender: returns 1 to let the original draw the clump, or 0 to
@@ -1348,6 +1371,38 @@ static uint8_t* BuildAtomicSiteThunk(uint8_t* mem, void* hookFn, uint32_t backAd
     return mem;
 }
 
+// Thunk for the TDisp effect renderer entry 0x62F9A0.  The overwritten bytes
+// (sub esp,0x20; push ebp; mov ebp,[esp+0x28]) are replayed when the draw is
+// allowed.  When skipped the function returns right away with 'ret 4' to clean
+// its single stack argument, leaving all registers (including EAX) untouched.
+static uint8_t* BuildEffectRenderThunk(uint8_t* mem, void* hookFn, const uint8_t* orig,
+                                       int origLen, uint32_t returnAddress)
+{
+    CodeBuf c;
+    c.u8(0x9C);                                  // pushfd
+    c.u8(0x60);                                  // pushad
+    c.u8(0x89); c.u8(0xE5);                      // mov ebp, esp
+    c.u8(0x83); c.u8(0xE4); c.u8(0xF0);          // and esp, -16
+    c.u8(0xB8); c.u32((uint32_t)(uintptr_t)hookFn); // mov eax, hookFn
+    c.u8(0xFF); c.u8(0xD0);                      // call eax
+    c.u8(0x89); c.u8(0xEC);                      // mov esp, ebp
+    c.u8(0x85); c.u8(0xC0);                      // test eax, eax
+    int jzPos = c.n;
+    c.u8(0x74); c.u8(0x00);                      // jz skip
+    c.u8(0x61);                                  // popad
+    c.u8(0x9D);                                  // popfd
+    c.bytes(orig, origLen);                      // replay overwritten instructions
+    c.u8(0x68); c.u32(returnAddress);            // push returnAddress
+    c.u8(0xC3);                                  // ret
+    int skipPos = c.n;
+    c.u8(0x61);                                  // popad
+    c.u8(0x9D);                                  // popfd
+    c.u8(0xC2); c.u8(0x04); c.u8(0x00);          // ret 4 (drop caller's arg)
+    c.b[jzPos + 1] = (uint8_t)(skipPos - (jzPos + 2));
+    memcpy(mem, c.b, (size_t)c.n);
+    return mem;
+}
+
 static void InitMod()
 {
     g_base = (uintptr_t)GetModuleHandleA(NULL);
@@ -1358,13 +1413,15 @@ static void InitMod()
     uintptr_t updateAddr    = g_base + RVA_UPDATE_FRAME;
     uintptr_t camUpdateAddr = g_base + RVA_CAMERA_UPDATE;
     uintptr_t clumpAddr     = g_base + RVA_CLUMP_RENDER;
+    uintptr_t effectAddr    = g_base + RVA_EFFECT_RENDER;
 
     // If the signatures are not the expected original code, the game is either
     // a different version or this DLL was already loaded/injected once.
     if (memcmp((const void*)tickAddr, kTickOrig, 6) != 0 ||
         memcmp((const void*)updateAddr, kUpdateOrig, 6) != 0 ||
         memcmp((const void*)camUpdateAddr, kCamUpdateOrig, 5) != 0 ||
-        memcmp((const void*)clumpAddr, kClumpRenderOrig, 5) != 0)
+        memcmp((const void*)clumpAddr, kClumpRenderOrig, 5) != 0 ||
+        memcmp((const void*)effectAddr, kEffectRenderOrig, 8) != 0)
     {
         if (memcmp((const void*)tickAddr, "\x68", 1) == 0 &&
             memcmp((const void*)updateAddr, "\x68", 1) == 0)
@@ -1427,12 +1484,23 @@ static void InitMod()
         if (InstallPatch(atomSites[i], thunk, kAtomicCallOrig, 6))
             ++atomOk;
     }
+    // Character effect renderer (shimmering aura/sphere around characters).
+    int effectOk = 0;
+    {
+        uint8_t* thunk = BuildEffectRenderThunk(mem + 0x1A00, (void*)&EffectRenderFilterHook,
+                                                kEffectRenderOrig, 8,
+                                                (uint32_t)(effectAddr + 8));
+        if (InstallPatch(effectAddr, thunk, kEffectRenderOrig, 8))
+            ++effectOk;
+    }
     FlushInstructionCache(GetCurrentProcess(), mem, 0x2000);
 
     char msg[96];
     wsprintfA(msg, "init: character render hooks installed: %d/%d", helperOk, kRenderHelperCount);
     Log(msg);
     wsprintfA(msg, "init: atomic render hooks installed: %d/2", atomOk);
+    Log(msg);
+    wsprintfA(msg, "init: effect render hook installed: %d/1", effectOk);
     Log(msg);
 }
 
