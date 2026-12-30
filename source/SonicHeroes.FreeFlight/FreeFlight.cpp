@@ -14,9 +14,10 @@
 //     Arrow Left / Right   - strafe left / right
 //     Jump (Space) / LMB - gentle ascend
 //     Action (X) / RMB   - gentle descend
-//     Number keys 1..9     - flight speed multiplier (1 = base speed,
+//     Number keys 1..9, 0  - flight speed multiplier (1 = base speed,
 //                            2 = 1.25x, 3 = 1.5x, 4 = 1.75x, 5 = 2x,
-//                            6 = 2.5x, 7 = 3x, 8 = 10x, 9 = 20x)
+//                            6 = 2.5x, 7 = 3x, 8 = 10x, 9 = 20x,
+//                            0 = 60x)
 // The mouse cursor is hidden while free flight is active in a stage.
 // While active, the player is immune to the death collision planes (xx.cl)
 // below the stage; the goal ring that finishes the stage still works normally.
@@ -53,7 +54,53 @@ enum : uint32_t
     RVA_MODE_SWITCH_PTR = 0xA777E4 - 0x400000, // ModeSwitch* (game mode / flags)
     RVA_CLUMP_RENDER    = 0x66B4F0 - 0x400000, // RpClumpRender(RpClump*) - draws one clump
     RVA_PLAYER_OBJECTS  = 0xA4B1B0 - 0x400000, // TObjOldPlayer*[8] - active player objects
+    RVA_WORLD_ATOMIC_CALL1 = 0x66A319 - 0x400000, // RpWorldRender sector callback: call [esi+0x48] + add esp,4
+    RVA_WORLD_ATOMIC_CALL2 = 0x66A373 - 0x400000, // same, second atomic list
+    RVA_EFFECT_RENDER   = 0x62F9A0 - 0x400000, // character effect renderer (jump aura/sphere) called from TDisp
 };
+// Atomic callbacks are also invoked directly by the world renderer for atomics
+// attached to world sectors (0x66A319 / 0x66A373), bypassing RpClumpRender.
+// These six bytes cover both the indirect call and the following "add esp, 4".
+static const uint8_t kAtomicCallOrig[6] = { 0xFF, 0x56, 0x48, 0x83, 0xC4, 0x04 };
+// Entry of the TDisp effect renderer 0x62F9A0:
+//   sub esp, 0x20; push ebp; mov ebp, dword ptr [esp+0x28]
+// It is called from TObjSonic/Miles/Knuckles::TDisp as
+//   push <effect struct>; call 0x62F9A0 (callee cleans the arg with ret 4)
+// with the clump index passed in EAX.
+static const uint8_t kEffectRenderOrig[8] = { 0x83, 0xEC, 0x20, 0x55, 0x8B, 0x6C, 0x24, 0x28 };
+
+// Character model render helpers that are jumped to at the end of the player
+// Disp functions (TObjSonic::Disp, TObjMiles::Disp, TObjKnuckles::Disp) through
+// the vtable: these are all the per-character variants (Sonic, Shadow, Amy,
+// Espio, Tails, Rouge, Knuckles, ...).  Each takes 'this' in ECX, returns void
+// and only sets up the light/frame and calls RpClumpRender.  While free flight
+// is active they are skipped, which hides every playable character model.
+// Table fields: virtual address, overwritten byte count (whole instructions,
+// >= 5) and the original bytes used for signature validation and replay.
+struct RenderHelperHook
+{
+    uint32_t va;
+    uint32_t len;
+    uint8_t orig[16];
+};
+static const RenderHelperHook kRenderHelpers[] =
+{
+    // TObjSonic (speed characters)
+    { 0x5D1D90,  5, { 0x51, 0x53, 0x55, 0x8B, 0xE9 } },
+    { 0x5D1CC0,  7, { 0x51, 0xD9, 0x05, 0x7C, 0x9F, 0x78, 0x00 } },
+    { 0x5D1F10,  9, { 0x53, 0x8B, 0xD9, 0x8B, 0x83, 0xE8, 0x09, 0x00, 0x00 } },
+    { 0x5D1E90,  9, { 0x53, 0x8B, 0xD9, 0x8B, 0x83, 0xDC, 0x09, 0x00, 0x00 } },
+    // TObjMiles (fly characters)
+    { 0x5C7520,  5, { 0x51, 0x53, 0x55, 0x8B, 0xE9 } },
+    { 0x5C74A0,  9, { 0x53, 0x8B, 0xD9, 0x8B, 0x83, 0xE8, 0x09, 0x00, 0x00 } },
+    { 0x5C73E0,  6, { 0x83, 0xEC, 0x08, 0x55, 0x8B, 0xE9 } },
+    { 0x5C7360,  9, { 0x53, 0x8B, 0xD9, 0x8B, 0x83, 0xEC, 0x09, 0x00, 0x00 } },
+    // TObjKnuckles (power characters)
+    { 0x5BD140, 10, { 0x51, 0x55, 0x8B, 0xE9, 0x8B, 0x85, 0x90, 0x09, 0x00, 0x00 } },
+    { 0x5BD200,  6, { 0x83, 0xEC, 0x10, 0x55, 0x8B, 0xE9 } },
+    { 0x5BD0C0,  9, { 0x53, 0x8B, 0xD9, 0x8B, 0x83, 0x90, 0x09, 0x00, 0x00 } },
+};
+static const int kRenderHelperCount = (int)(sizeof(kRenderHelpers) / sizeof(kRenderHelpers[0]));
 
 // ModeSwitch flags (struct pointed to by 0xA777E4)
 enum : uint32_t
@@ -199,11 +246,11 @@ static const float kCamDistance      = 100.0f;
 static const float kEyeHeight        = 10.0f;
 static const float kEyeForward       = 2.5f;
 
-// Speed levels selected with number keys 1..9.
-static const float kSpeedMultipliers[9] = {
-    1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f, 10.0f, 20.0f
+// Speed levels selected with number keys 1..9 and 0 (0 = 3x the key 9 speed).
+static const float kSpeedMultipliers[10] = {
+    1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f, 10.0f, 20.0f, 60.0f
 };
-static int g_speedLevel = 0; // 0..8, corresponds to keys 1..9
+static int g_speedLevel = 0; // 0..9, corresponds to keys 1..9 and 0
 static bool g_cursorHidden = false;
 static volatile LONG g_mouseLmb = 0; // fed by the separate mouse helper ASI
 static volatile LONG g_mouseRmb = 0;
@@ -212,9 +259,31 @@ static bool g_noDeathApplied = false;
 static uintptr_t g_noDeathSwitch = 0;
 static uint8_t g_noDeathOriginal = 0;
 // Clumps belonging to playable characters, hidden from rendering while flying.
-static uintptr_t g_hiddenClumps[160];
+static uintptr_t g_hiddenClumps[512];
 static int g_hiddenClumpCount = 0;
+// Atomics belonging to those clumps (their render callbacks are skipped when
+// the game renders them directly through the world-sector path).
+static uintptr_t g_hiddenAtomics[512];
+static int g_hiddenAtomicCount = 0;
 static bool g_hidePlayers = false;
+// Lightweight diagnostics written to the log while flying (once per second).
+static volatile LONG g_diagRenderCalls = 0;
+static volatile LONG g_diagRenderMatches = 0;
+static volatile LONG g_diagDispCalls = 0;
+static volatile LONG g_diagDispSkipped = 0;
+static volatile uintptr_t g_diagLastClump = 0;
+static volatile uintptr_t g_diagLastDispObj = 0;
+static volatile LONG g_diagAtomCalls = 0;
+static volatile LONG g_diagAtomSkipped = 0;
+static volatile LONG g_diagEffectCalls = 0;
+static DWORD g_diagLastLogTick = 0;
+struct DiagStat { uintptr_t key; uintptr_t caller; LONG count; };
+static DiagStat g_diagMatchedCallers[12];
+static int g_diagMatchedCallerCount = 0;
+static DiagStat g_diagUnmatched[256];
+static DiagStat g_diagUnmatchedTop[12];
+
+static void WriteDiag();
 
 static void SetCursorHidden(bool hidden)
 {
@@ -296,6 +365,26 @@ static inline uint8_t Rd8(uintptr_t addr)
     return *(volatile uint8_t*)addr;
 }
 
+// True when [addr, addr+size) lies in committed, readable memory.  Some of the
+// collected player fields can briefly hold stale pointers (e.g. while a form
+// change or cutscene is in progress), so never dereference them unchecked.
+static bool IsReadableRange(uintptr_t addr, uintptr_t size)
+{
+    if (addr < 0x10000 || addr >= 0x80000000u || size == 0)
+        return false;
+    if (addr + size < addr || addr + size > 0x80000000u)
+        return false;
+    MEMORY_BASIC_INFORMATION mbi;
+    if (VirtualQuery((LPCVOID)addr, &mbi, sizeof(mbi)) != sizeof(mbi))
+        return false;
+    if (mbi.State != MEM_COMMIT)
+        return false;
+    if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD | PAGE_EXECUTE))
+        return false;
+    uintptr_t regionEnd = (uintptr_t)mbi.BaseAddress + mbi.RegionSize;
+    return addr + size <= regionEnd;
+}
+
 static inline SkyPadInput* InputSlot(uint32_t arrayRva, int controller)
 {
     return (SkyPadInput*)(g_base + arrayRva + (uintptr_t)controller * INPUT_STRIDE);
@@ -336,7 +425,9 @@ static void SetNoDeathFromFall(bool enable)
 
 static void AddHiddenClump(uintptr_t clump)
 {
-    if (clump < 0x10000 || clump >= 0x80000000u)
+    // Only keep pointers that are actually readable as an RpClump (the atomic
+    // list root lives at clump+8).
+    if (!IsReadableRange(clump, 0x10))
         return;
     for (int i = 0; i < g_hiddenClumpCount; ++i)
     {
@@ -345,6 +436,46 @@ static void AddHiddenClump(uintptr_t clump)
     }
     if (g_hiddenClumpCount < (int)(sizeof(g_hiddenClumps) / sizeof(g_hiddenClumps[0])))
         g_hiddenClumps[g_hiddenClumpCount++] = clump;
+}
+
+static void AddHiddenAtomic(uintptr_t atomic)
+{
+    if (atomic < 0x10000 || atomic >= 0x80000000u)
+        return;
+    for (int i = 0; i < g_hiddenAtomicCount; ++i)
+    {
+        if (g_hiddenAtomics[i] == atomic)
+            return;
+    }
+    if (g_hiddenAtomicCount < (int)(sizeof(g_hiddenAtomics) / sizeof(g_hiddenAtomics[0])))
+        g_hiddenAtomics[g_hiddenAtomicCount++] = atomic;
+}
+
+// Collect every atomic attached to the hidden clumps.  RpClumpRender keeps the
+// atomics in an intrusive list rooted at clump+8: each node is atomic+0x40 and
+// the next node pointer is stored at node+0.
+static void CollectPlayerAtomics()
+{
+    g_hiddenAtomicCount = 0;
+    for (int i = 0; i < g_hiddenClumpCount; ++i)
+    {
+        uintptr_t clump = g_hiddenClumps[i];
+        if (!IsReadableRange(clump + 8, 4))
+            continue;
+        uintptr_t node = (uintptr_t)Rd32(clump + 8);
+        for (int guard = 0; guard < 256; ++guard)
+        {
+            if (!IsReadableRange(node, 4))
+                break;
+            if (node == clump + 8)
+                break;
+            AddHiddenAtomic(node - 0x40);
+            uintptr_t next = (uintptr_t)Rd32(node);
+            if (next == node)
+                break;
+            node = next;
+        }
+    }
 }
 
 // Rebuild the list of all character clumps that must not be rendered while the
@@ -356,7 +487,7 @@ static void CollectPlayerClumps()
     for (int i = 0; i < 8; ++i)
     {
         uintptr_t p = (uintptr_t)Rd32(g_base + RVA_PLAYER_OBJECTS + (uint32_t)i * 4);
-        if (p < 0x10000 || p >= 0x80000000u)
+        if (!IsReadableRange(p, PLAYER_CLUMP_ARRAY + 0x28))
             continue;
         AddHiddenClump((uintptr_t)Rd32(p + PLAYER_MASTER_CLUMP));
         AddHiddenClump((uintptr_t)Rd32(p + PLAYER_EXTRA_CLUMP));
@@ -364,31 +495,268 @@ static void CollectPlayerClumps()
         // Render() (vtable 0x782A40): its main clump at model+0x3C and the
         // form clump array that lives at player+0x9D8.
         uintptr_t model = (uintptr_t)Rd32(p + PLAYER_MODEL_OBJECT);
-        if (model >= 0x10000 && model < 0x80000000u)
+        if (IsReadableRange(model, 0x40 + 12 * 8))
+        {
             AddHiddenClump((uintptr_t)Rd32(model + MODEL_MAIN_CLUMP));
+            // [player+0x920] is an array of 8-byte { char name[4]; RpClump* }
+            // entries terminated by a name starting with 0x0A.  Hide all of them.
+            for (int k = 0; k < 12; ++k)
+            {
+                uintptr_t entry = model + (uintptr_t)k * 8;
+                uint8_t name0 = Rd8(entry);
+                AddHiddenClump((uintptr_t)Rd32(entry + 4));
+                if (name0 == 0x0A)
+                    break;
+            }
+        }
         for (uint32_t off = PLAYER_CLUMP_ARRAY; off <= PLAYER_CLUMP_ARRAY + 0x24; off += 4)
             AddHiddenClump((uintptr_t)Rd32(p + off));
     }
     g_hidePlayers = (g_hiddenClumpCount > 0);
+    CollectPlayerAtomics();
+    WriteDiag();
 }
 
 static void ClearHiddenClumps()
 {
     g_hiddenClumpCount = 0;
+    g_hiddenAtomicCount = 0;
     g_hidePlayers = false;
+}
+
+static void DiagAddCaller(uintptr_t caller)
+{
+    for (int i = 0; i < g_diagMatchedCallerCount; ++i)
+    {
+        if (g_diagMatchedCallers[i].key == caller)
+        {
+            g_diagMatchedCallers[i].count++;
+            return;
+        }
+    }
+    if (g_diagMatchedCallerCount < (int)(sizeof(g_diagMatchedCallers) / sizeof(g_diagMatchedCallers[0])))
+    {
+        g_diagMatchedCallers[g_diagMatchedCallerCount].key = caller;
+        g_diagMatchedCallers[g_diagMatchedCallerCount].count = 1;
+        g_diagMatchedCallerCount++;
+    }
+}
+
+static void DiagAddUnmatched(uintptr_t clump, uintptr_t caller)
+{
+    uint32_t h = (uint32_t)((clump >> 4) & 0xFFu);
+    for (uint32_t p = 0; p < 256; ++p)
+    {
+        uint32_t idx = (h + p * 17u) & 0xFFu;
+        DiagStat& s = g_diagUnmatched[idx];
+        if (s.key == clump)
+        {
+            s.count++;
+            return;
+        }
+        if (s.key == 0)
+        {
+            s.key = clump;
+            s.caller = caller;
+            s.count = 1;
+            return;
+        }
+    }
+}
+
+static void WriteDiag()
+{
+    if (!g_base)
+        return;
+    DWORD now = GetTickCount();
+    if (now - g_diagLastLogTick < 1000)
+        return;
+    if (!g_enabled || (int)Rd32(g_base + RVA_GAME_STATE) != 5)
+        return;
+    g_diagLastLogTick = now;
+
+    char buf[1400];
+    int n = wsprintfA(buf,
+        "diag: clumpRender calls=%ld matches=%ld last=%08X | dispRender calls=%ld skipped=%ld lastObj=%08X | atomRender calls=%ld skipped=%ld hiddenAtomics=%d | effRender skipped=%ld | hidden=%d players=%08X,%08X,%08X | matchedByCaller=",
+        (long)g_diagRenderCalls, (long)g_diagRenderMatches, (unsigned)g_diagLastClump,
+        (long)g_diagDispCalls, (long)g_diagDispSkipped, (unsigned)g_diagLastDispObj,
+        (long)g_diagAtomCalls, (long)g_diagAtomSkipped, g_hiddenAtomicCount,
+        (long)g_diagEffectCalls,
+        g_hiddenClumpCount,
+        (unsigned)Rd32(g_base + RVA_PLAYER_OBJECTS),
+        (unsigned)Rd32(g_base + RVA_PLAYER_OBJECTS + 4),
+        (unsigned)Rd32(g_base + RVA_PLAYER_OBJECTS + 8));
+    for (int i = 0; i < g_diagMatchedCallerCount && n < 1100; ++i)
+        n += wsprintfA(buf + n, "%08X:%ld,", (unsigned)g_diagMatchedCallers[i].key, (long)g_diagMatchedCallers[i].count);
+    Log(buf);
+
+    // Top unmatched clumps (candidates for the still-visible character model).
+    int topCount = 0;
+    for (int i = 0; i < 256; ++i)
+    {
+        DiagStat& s = g_diagUnmatched[i];
+        if (s.key == 0 || s.count < 5)
+            continue;
+        int pos = topCount;
+        while (pos > 0 && g_diagUnmatchedTop[pos - 1].count < s.count)
+        {
+            g_diagUnmatchedTop[pos] = g_diagUnmatchedTop[pos - 1];
+            --pos;
+        }
+        if (pos < 12)
+        {
+            g_diagUnmatchedTop[pos] = s;
+            if (topCount < 12)
+                ++topCount;
+        }
+    }
+    n = wsprintfA(buf, "diag: unmatchedTop=");
+    for (int i = 0; i < topCount && n < 1250; ++i)
+        n += wsprintfA(buf + n, "%08X:%ld@%08X,", (unsigned)g_diagUnmatchedTop[i].key,
+                       (long)g_diagUnmatchedTop[i].count, (unsigned)g_diagUnmatchedTop[i].caller);
+    Log(buf);
+
+    // Try to find the frequent unmatched clumps inside the player objects
+    // (they may be stored at a field we do not collect yet).
+    n = wsprintfA(buf, "diag: ownerScan=");
+    for (int i = 0; i < topCount && n < 1200; ++i)
+    {
+        if (g_diagUnmatchedTop[i].count < 25)
+            continue;
+        uintptr_t want = g_diagUnmatchedTop[i].key;
+        uintptr_t found = 0;
+        for (int pi = 0; pi < 8 && !found; ++pi)
+        {
+            uintptr_t p = (uintptr_t)Rd32(g_base + RVA_PLAYER_OBJECTS + (uint32_t)pi * 4);
+            if (p < 0x10000 || p >= 0x80000000u)
+                continue;
+            for (uint32_t off = 0; off < 0x1400; off += 4)
+            {
+                if (Rd32(p + off) == (uint32_t)want)
+                {
+                    found = p + off;
+                    break;
+                }
+            }
+        }
+        n += wsprintfA(buf + n, "%08X->%08X,", (unsigned)want, (unsigned)found);
+    }
+    Log(buf);
+
+    // Model-clump table of the first player object (name bytes as hex).
+    uintptr_t p0 = (uintptr_t)Rd32(g_base + RVA_PLAYER_OBJECTS);
+    if (p0 >= 0x10000 && p0 < 0x80000000u)
+    {
+        uintptr_t arr = (uintptr_t)Rd32(p0 + PLAYER_MODEL_OBJECT);
+        n = wsprintfA(buf, "diag: p0=%08X modelArray=%08X entries=", (unsigned)p0, (unsigned)arr);
+        if (arr >= 0x10000 && arr < 0x80000000u)
+        {
+            for (int k = 0; k < 12 && n < 1250; ++k)
+            {
+                uintptr_t entry = arr + (uintptr_t)k * 8;
+                uint32_t name = Rd32(entry);
+                uint32_t clump = Rd32(entry + 4);
+                n += wsprintfA(buf + n, "[%08X=%08X]", (unsigned)name, (unsigned)clump);
+                if ((name & 0xFF) == 0x0A)
+                    break;
+            }
+        }
+        Log(buf);
+    }
+
+    // Reset per-second statistics.
+    g_diagRenderCalls = 0;
+    g_diagRenderMatches = 0;
+    g_diagDispCalls = 0;
+    g_diagDispSkipped = 0;
+    g_diagAtomCalls = 0;
+    g_diagAtomSkipped = 0;
+    g_diagEffectCalls = 0;
+    g_diagMatchedCallerCount = 0;
+    for (int i = 0; i < 256; ++i)
+    {
+        g_diagUnmatched[i].key = 0;
+        g_diagUnmatched[i].caller = 0;
+        g_diagUnmatched[i].count = 0;
+    }
+    for (int i = 0; i < 12; ++i)
+    {
+        g_diagUnmatchedTop[i].key = 0;
+        g_diagUnmatchedTop[i].caller = 0;
+        g_diagUnmatchedTop[i].count = 0;
+    }
+}
+
+// Hook for the character model render helpers (called from player Disp).
+// Returns 1 to let the original draw the character, or 0 to skip it entirely.
+// Free flight only runs in a stage (GameState == InGame) and only with the
+// mod enabled, so ordinary gameplay / menus are not affected.
+static int DispRenderHook(uintptr_t obj, uintptr_t caller)
+{
+    (void)caller;
+    if (!g_base || !g_enabled)
+        return 1;
+    if ((int)Rd32(g_base + RVA_GAME_STATE) != 5)
+        return 1;
+    g_diagDispCalls++;
+    g_diagLastDispObj = obj;
+    g_diagDispSkipped++;
+    return 0;
+}
+
+// Filter for the world-sector atomic render path (0x66A319 / 0x66A373), which
+// calls atomic->renderCallBack directly without going through RpClumpRender.
+// Returns 1 to let the original callback draw the atomic, or 0 to skip it.
+static int AtomicRenderFilterHook(uintptr_t atomic)
+{
+    if (!g_base || !g_enabled)
+        return 1;
+    if ((int)Rd32(g_base + RVA_GAME_STATE) != 5)
+        return 1;
+    g_diagAtomCalls++;
+    for (int i = 0; i < g_hiddenAtomicCount; ++i)
+    {
+        if (g_hiddenAtomics[i] == atomic)
+        {
+            g_diagAtomSkipped++;
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// Hook for the character effect renderer 0x62F9A0 (called from TDisp).  It draws
+// the translucent shimmering sphere/aura clumps around the characters (e.g.
+// while jumping).  Returns 1 to let the original draw them, or 0 to skip.
+static int EffectRenderFilterHook()
+{
+    if (!g_base || !g_enabled)
+        return 1;
+    if ((int)Rd32(g_base + RVA_GAME_STATE) != 5)
+        return 1;
+    g_diagEffectCalls++;
+    return 0;
 }
 
 // Hook for RpClumpRender: returns 1 to let the original draw the clump, or 0 to
 // skip drawing it (used to make the characters invisible in free flight).
-static int ClumpRenderHook(uintptr_t clump)
+// 'caller' is the return address inside the code that invoked RpClumpRender.
+static int ClumpRenderHook(uintptr_t clump, uintptr_t caller)
 {
+    g_diagRenderCalls++;
+    g_diagLastClump = clump;
     if (g_hidePlayers)
     {
         for (int i = 0; i < g_hiddenClumpCount; ++i)
         {
             if (g_hiddenClumps[i] == clump)
+            {
+                g_diagRenderMatches++;
+                DiagAddCaller(caller);
                 return 0;
+            }
         }
+        DiagAddUnmatched(clump, caller);
     }
     return 1;
 }
@@ -608,21 +976,24 @@ static void CameraUpdateHook()
     if (dt < 0.0f) dt = 0.0f;
     if (dt > 0.05f) dt = 0.05f;
 
-    // Number keys 1..9 (top row or numpad) select the flight speed level.
+    // Number keys 1..9 and 0 (top row or numpad) select the flight speed level.
     int newSpeedLevel = g_speedLevel;
-    for (int i = 0; i < 9; ++i)
+    for (int i = 0; i < 10; ++i)
     {
-        if ((GetAsyncKeyState(0x31 + i) & 0x8000) ||
-            (GetAsyncKeyState(VK_NUMPAD0 + 1 + i) & 0x8000))
+        int key = (i < 9) ? (0x31 + i) : 0x30;             // '1'..'9', '0'
+        int pad = (i < 9) ? (VK_NUMPAD0 + 1 + i) : VK_NUMPAD0;
+        if ((GetAsyncKeyState(key) & 0x8000) ||
+            (GetAsyncKeyState(pad) & 0x8000))
             newSpeedLevel = i;
     }
     if (newSpeedLevel != g_speedLevel)
     {
         g_speedLevel = newSpeedLevel;
-        static const char* const kSpeedLog[9] = {
+        static const char* const kSpeedLog[10] = {
             "speed level 1 (1.0x)", "speed level 2 (1.25x)", "speed level 3 (1.5x)",
             "speed level 4 (1.75x)", "speed level 5 (2.0x)", "speed level 6 (2.5x)",
-            "speed level 7 (3.0x)", "speed level 8 (10.0x)", "speed level 9 (20.0x)"
+            "speed level 7 (3.0x)", "speed level 8 (10.0x)", "speed level 9 (20.0x)",
+            "speed level 0 (60.0x)"
         };
         Log(kSpeedLog[g_speedLevel]);
     }
@@ -888,7 +1259,7 @@ static uint8_t* BuildThunkNoArg(uint8_t* mem, const uint8_t* orig, int origLen,
 //   mov esp,ebp; popad; popfd; <orig bytes>; push returnAddress; ret
 // skip:
 //   mov esp,ebp; mov dword [ebp+0x1C],0; popad; popfd; ret
-static uint8_t* BuildThunkSkip(uint8_t* mem, const uint8_t* orig, int origLen,
+static uint8_t* BuildThunkSkip(uint8_t* mem, uint8_t argOffset, const uint8_t* orig, int origLen,
                                uint32_t returnAddress, void* hookFn)
 {
     CodeBuf c;
@@ -896,12 +1267,13 @@ static uint8_t* BuildThunkSkip(uint8_t* mem, const uint8_t* orig, int origLen,
     c.u8(0x60);                                  // pushad
     c.u8(0x89); c.u8(0xE5);                      // mov ebp, esp
     c.u8(0x83); c.u8(0xE4); c.u8(0xF0);          // and esp, -16
-    c.u8(0xFF); c.u8(0x75); c.u8(0x28);          // push dword ptr [ebp+0x28] (arg1)
+    c.u8(0xFF); c.u8(0x75); c.u8(0x24);          // push dword ptr [ebp+0x24] (caller return address)
+    c.u8(0xFF); c.u8(0x75); c.u8(argOffset);     // push dword ptr [ebp+argOffset] (first arg)
     c.u8(0xB8); c.u32((uint32_t)(uintptr_t)hookFn); // mov eax, hookFn
     c.u8(0xFF); c.u8(0xD0);                      // call eax
-    c.u8(0x83); c.u8(0xC4); c.u8(0x04);          // add esp, 4
+    c.u8(0x83); c.u8(0xC4); c.u8(0x08);          // add esp, 8
     c.u8(0x85); c.u8(0xC0);                      // test eax, eax
-    c.u8(0x74); c.u8(0x0F);                      // jz skip (+15 bytes)
+    c.u8(0x74); c.u8((uint8_t)(10 + origLen));   // jz skip (mov esp,popad,popfd,orig,push,ret)
     c.u8(0x89); c.u8(0xEC);                      // mov esp, ebp
     c.u8(0x61);                                  // popad
     c.u8(0x9D);                                  // popfd
@@ -920,10 +1292,12 @@ static uint8_t* BuildThunkSkip(uint8_t* mem, const uint8_t* orig, int origLen,
 
 // Install an absolute jump over the overwritten bytes.
 //   6 bytes: push thunkAddress; ret
-//   5 bytes: jmp rel32
+//   5+ bytes: jmp rel32 (remaining bytes padded with NOP)
+// The caller is responsible for the thunk replaying exactly 'count' original
+// bytes and returning to target+count.
 static bool InstallPatch(uintptr_t target, void* thunk, const uint8_t* expected, int count)
 {
-    if (count != 5 && count != 6)
+    if (count < 5 || count > 16)
         return false;
     if (memcmp((const void*)target, expected, (size_t)count) != 0)
         return false;
@@ -942,14 +1316,91 @@ static bool InstallPatch(uintptr_t target, void* thunk, const uint8_t* expected,
     }
     else
     {
-        int32_t rel = (int32_t)((uintptr_t)thunk - (target + 5));
+        int64_t delta = (int64_t)(uintptr_t)thunk - (int64_t)(target + 5);
+        if (delta < -0x70000000LL || delta > 0x70000000LL)
+        {
+            VirtualProtect((void*)target, (SIZE_T)count, oldProtect, &oldProtect);
+            return false;
+        }
+        int32_t rel = (int32_t)delta;
         p[0] = 0xE9; // jmp rel32
         memcpy(p + 1, &rel, 4);
+        for (int i = 5; i < count; ++i)
+            p[i] = 0x90; // nop padding
     }
 
     VirtualProtect((void*)target, (SIZE_T)count, oldProtect, &oldProtect);
     FlushInstructionCache(GetCurrentProcess(), (void*)target, (SIZE_T)count);
     return true;
+}
+
+// Thunk for the world-sector atomic callback call site.  The site is
+//   push esi
+//   call dword ptr [esi+0x48]
+//   add esp, 4
+// and we overwrite the last two instructions (6 bytes) with a jmp here.
+// On entry [esp] = atomic (pushed by "push esi").  If the filter allows the
+// draw we run the original callback; otherwise we drop the argument and return
+// to the instruction after the original "add esp, 4".
+static uint8_t* BuildAtomicSiteThunk(uint8_t* mem, void* hookFn, uint32_t backAddr)
+{
+    CodeBuf c;
+    c.u8(0x9C);                                  // pushfd
+    c.u8(0x60);                                  // pushad
+    c.u8(0xFF); c.u8(0x74); c.u8(0x24); c.u8(0x24); // push [esp+0x24] (atomic)
+    c.u8(0xB8); c.u32((uint32_t)(uintptr_t)hookFn); // mov eax, hookFn
+    c.u8(0xFF); c.u8(0xD0);                      // call eax
+    c.u8(0x83); c.u8(0xC4); c.u8(0x04);          // add esp, 4
+    c.u8(0x85); c.u8(0xC0);                      // test eax, eax
+    int jzPos = c.n;
+    c.u8(0x74); c.u8(0x00);                      // jz skip
+    c.u8(0x61);                                  // popad
+    c.u8(0x9D);                                  // popfd
+    c.u8(0xFF); c.u8(0x56); c.u8(0x48);          // call dword ptr [esi+0x48]
+    c.u8(0x83); c.u8(0xC4); c.u8(0x04);          // add esp, 4 (drop atomic arg)
+    c.u8(0x68); c.u32(backAddr);                 // push backAddr
+    c.u8(0xC3);                                  // ret
+    int skipPos = c.n;
+    c.u8(0x61);                                  // popad
+    c.u8(0x9D);                                  // popfd
+    c.u8(0x83); c.u8(0xC4); c.u8(0x04);          // add esp, 4 (drop atomic arg)
+    c.u8(0x68); c.u32(backAddr);                 // push backAddr
+    c.u8(0xC3);                                  // ret
+    c.b[jzPos + 1] = (uint8_t)(skipPos - (jzPos + 2));
+    memcpy(mem, c.b, (size_t)c.n);
+    return mem;
+}
+
+// Thunk for the TDisp effect renderer entry 0x62F9A0.  The overwritten bytes
+// (sub esp,0x20; push ebp; mov ebp,[esp+0x28]) are replayed when the draw is
+// allowed.  When skipped the function returns right away with 'ret 4' to clean
+// its single stack argument, leaving all registers (including EAX) untouched.
+static uint8_t* BuildEffectRenderThunk(uint8_t* mem, void* hookFn, const uint8_t* orig,
+                                       int origLen, uint32_t returnAddress)
+{
+    CodeBuf c;
+    c.u8(0x9C);                                  // pushfd
+    c.u8(0x60);                                  // pushad
+    c.u8(0x89); c.u8(0xE5);                      // mov ebp, esp
+    c.u8(0x83); c.u8(0xE4); c.u8(0xF0);          // and esp, -16
+    c.u8(0xB8); c.u32((uint32_t)(uintptr_t)hookFn); // mov eax, hookFn
+    c.u8(0xFF); c.u8(0xD0);                      // call eax
+    c.u8(0x89); c.u8(0xEC);                      // mov esp, ebp
+    c.u8(0x85); c.u8(0xC0);                      // test eax, eax
+    int jzPos = c.n;
+    c.u8(0x74); c.u8(0x00);                      // jz skip
+    c.u8(0x61);                                  // popad
+    c.u8(0x9D);                                  // popfd
+    c.bytes(orig, origLen);                      // replay overwritten instructions
+    c.u8(0x68); c.u32(returnAddress);            // push returnAddress
+    c.u8(0xC3);                                  // ret
+    int skipPos = c.n;
+    c.u8(0x61);                                  // popad
+    c.u8(0x9D);                                  // popfd
+    c.u8(0xC2); c.u8(0x04); c.u8(0x00);          // ret 4 (drop caller's arg)
+    c.b[jzPos + 1] = (uint8_t)(skipPos - (jzPos + 2));
+    memcpy(mem, c.b, (size_t)c.n);
+    return mem;
 }
 
 static void InitMod()
@@ -962,13 +1413,15 @@ static void InitMod()
     uintptr_t updateAddr    = g_base + RVA_UPDATE_FRAME;
     uintptr_t camUpdateAddr = g_base + RVA_CAMERA_UPDATE;
     uintptr_t clumpAddr     = g_base + RVA_CLUMP_RENDER;
+    uintptr_t effectAddr    = g_base + RVA_EFFECT_RENDER;
 
     // If the signatures are not the expected original code, the game is either
     // a different version or this DLL was already loaded/injected once.
     if (memcmp((const void*)tickAddr, kTickOrig, 6) != 0 ||
         memcmp((const void*)updateAddr, kUpdateOrig, 6) != 0 ||
         memcmp((const void*)camUpdateAddr, kCamUpdateOrig, 5) != 0 ||
-        memcmp((const void*)clumpAddr, kClumpRenderOrig, 5) != 0)
+        memcmp((const void*)clumpAddr, kClumpRenderOrig, 5) != 0 ||
+        memcmp((const void*)effectAddr, kEffectRenderOrig, 8) != 0)
     {
         if (memcmp((const void*)tickAddr, "\x68", 1) == 0 &&
             memcmp((const void*)updateAddr, "\x68", 1) == 0)
@@ -978,7 +1431,7 @@ static void InitMod()
         return;
     }
 
-    uint8_t* mem = (uint8_t*)VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    uint8_t* mem = (uint8_t*)VirtualAlloc(NULL, 0x2000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (!mem)
     {
         Log("init: VirtualAlloc failed");
@@ -991,9 +1444,10 @@ static void InitMod()
                                       (uint32_t)(updateAddr + 6), (void*)&UpdateFrameHook);
     uint8_t* camUpdateThunk = BuildThunkNoArg(mem + 0x400, kCamUpdateOrig, 5,
                                               (uint32_t)(camUpdateAddr + 5), (void*)&CameraUpdateHook);
-    uint8_t* clumpThunk = BuildThunkSkip(mem + 0x600, kClumpRenderOrig, 5,
+    // RpClumpRender receives its clump argument as cdecl arg1 (ebp+0x28).
+    uint8_t* clumpThunk = BuildThunkSkip(mem + 0x600, 0x28, kClumpRenderOrig, 5,
                                          (uint32_t)(clumpAddr + 5), (void*)&ClumpRenderHook);
-    FlushInstructionCache(GetCurrentProcess(), mem, 4096);
+    FlushInstructionCache(GetCurrentProcess(), mem, 0x800);
 
     bool okTick   = InstallPatch(tickAddr, tickThunk, kTickOrig, 6);
     bool okUpdate = InstallPatch(updateAddr, updateThunk, kUpdateOrig, 6);
@@ -1004,6 +1458,50 @@ static void InitMod()
         Log("init: free flight hooks installed");
     else
         Log("init: failed to install one or more hooks");
+
+    // Hide the playable character models: hook the model render helpers that
+    // are called at the end of the player Disp functions.  They take 'this' in
+    // ECX, which is saved at [ebp+0x18] by the thunk prologue.
+    int helperOk = 0;
+    for (int i = 0; i < kRenderHelperCount; ++i)
+    {
+        const RenderHelperHook& h = kRenderHelpers[i];
+        uint8_t* thunk = BuildThunkSkip(mem + 0x800 + (size_t)i * 0x100, 0x18, h.orig, (int)h.len,
+                                        (uint32_t)(g_base + (h.va - 0x400000) + h.len),
+                                        (void*)&DispRenderHook);
+        if (InstallPatch(g_base + (h.va - 0x400000), thunk, h.orig, (int)h.len))
+            ++helperOk;
+    }
+    // World-sector atomic render path: 0x66A319 and 0x66A373 call
+    // atomic->renderCallBack directly, bypassing RpClumpRender.
+    int atomOk = 0;
+    const uintptr_t atomSites[2] = { g_base + RVA_WORLD_ATOMIC_CALL1, g_base + RVA_WORLD_ATOMIC_CALL2 };
+    for (int i = 0; i < 2; ++i)
+    {
+        uint8_t* thunk = BuildAtomicSiteThunk(mem + 0x1800 + (size_t)i * 0x100,
+                                              (void*)&AtomicRenderFilterHook,
+                                              (uint32_t)(atomSites[i] + 6));
+        if (InstallPatch(atomSites[i], thunk, kAtomicCallOrig, 6))
+            ++atomOk;
+    }
+    // Character effect renderer (shimmering aura/sphere around characters).
+    int effectOk = 0;
+    {
+        uint8_t* thunk = BuildEffectRenderThunk(mem + 0x1A00, (void*)&EffectRenderFilterHook,
+                                                kEffectRenderOrig, 8,
+                                                (uint32_t)(effectAddr + 8));
+        if (InstallPatch(effectAddr, thunk, kEffectRenderOrig, 8))
+            ++effectOk;
+    }
+    FlushInstructionCache(GetCurrentProcess(), mem, 0x2000);
+
+    char msg[96];
+    wsprintfA(msg, "init: character render hooks installed: %d/%d", helperOk, kRenderHelperCount);
+    Log(msg);
+    wsprintfA(msg, "init: atomic render hooks installed: %d/2", atomOk);
+    Log(msg);
+    wsprintfA(msg, "init: effect render hook installed: %d/1", effectOk);
+    Log(msg);
 }
 
 // -----------------------------------------------------------------------------
