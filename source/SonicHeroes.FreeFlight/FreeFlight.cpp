@@ -14,10 +14,8 @@
 //     Arrow Left / Right   - strafe left / right
 //     Jump (Space) / LMB - gentle ascend
 //     Action (X) / RMB   - gentle descend
-//     Number keys 1..9, 0  - flight speed multiplier (1 = base speed,
-//                            2 = 1.25x, 3 = 1.5x, 4 = 1.75x, 5 = 2x,
-//                            6 = 2.5x, 7 = 3x, 8 = 10x, 9 = 20x,
-//                            0 = 60x)
+//     Number keys 1..4     - flight speed multiplier (1 = base speed,
+//                            2 = 10x, 3 = 20x, 4 = 60x)
 // The mouse cursor is hidden while free flight is active in a stage.
 // While active, the player is immune to the death collision planes (xx.cl)
 // below the stage; the goal ring that finishes the stage still works normally.
@@ -246,11 +244,11 @@ static const float kCamDistance      = 100.0f;
 static const float kEyeHeight        = 10.0f;
 static const float kEyeForward       = 2.5f;
 
-// Speed levels selected with number keys 1..9 and 0 (0 = 3x the key 9 speed).
-static const float kSpeedMultipliers[10] = {
-    1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f, 10.0f, 20.0f, 60.0f
+// Speed levels selected with number keys 1..4.
+static const float kSpeedMultipliers[4] = {
+    1.0f, 10.0f, 20.0f, 60.0f
 };
-static int g_speedLevel = 0; // 0..9, corresponds to keys 1..9 and 0
+static int g_speedLevel = 0; // 0..3, corresponds to keys 1..4
 static bool g_cursorHidden = false;
 static volatile LONG g_mouseLmb = 0; // fed by the separate mouse helper ASI
 static volatile LONG g_mouseRmb = 0;
@@ -1131,24 +1129,21 @@ static void CameraUpdateHook()
     if (dt < 0.0f) dt = 0.0f;
     if (dt > 0.05f) dt = 0.05f;
 
-    // Number keys 1..9 and 0 (top row or numpad) select the flight speed level.
+    // Number keys 1..4 (top row only, NumPad is left untouched) select the
+    // flight speed level.
     int newSpeedLevel = g_speedLevel;
-    for (int i = 0; i < 10; ++i)
+    for (int i = 0; i < 4; ++i)
     {
-        int key = (i < 9) ? (0x31 + i) : 0x30;             // '1'..'9', '0'
-        int pad = (i < 9) ? (VK_NUMPAD0 + 1 + i) : VK_NUMPAD0;
-        if ((GetAsyncKeyState(key) & 0x8000) ||
-            (GetAsyncKeyState(pad) & 0x8000))
+        int key = 0x31 + i;                          // '1'..'4' (top row)
+        if (GetAsyncKeyState(key) & 0x8000)
             newSpeedLevel = i;
     }
     if (newSpeedLevel != g_speedLevel)
     {
         g_speedLevel = newSpeedLevel;
-        static const char* const kSpeedLog[10] = {
-            "speed level 1 (1.0x)", "speed level 2 (1.25x)", "speed level 3 (1.5x)",
-            "speed level 4 (1.75x)", "speed level 5 (2.0x)", "speed level 6 (2.5x)",
-            "speed level 7 (3.0x)", "speed level 8 (10.0x)", "speed level 9 (20.0x)",
-            "speed level 0 (60.0x)"
+        static const char* const kSpeedLog[4] = {
+            "speed level 1 (1.0x)", "speed level 2 (10.0x)",
+            "speed level 3 (20.0x)", "speed level 4 (60.0x)"
         };
         Log(kSpeedLog[g_speedLevel]);
     }

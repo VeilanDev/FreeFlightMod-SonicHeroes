@@ -9,7 +9,7 @@ A mod for the PC version of **Sonic Heroes** (`Tsonic_win.exe`) that adds a firs
 - **Free flight** of the team leader in any level: movement in any direction relative to the camera view, flying through walls and outside the level.
 - **First-person view**: the camera is placed at the character's position and rotated with the mouse (yaw/pitch look), the mouse cursor is hidden while flying.
 - **Smooth acceleration/braking** — speed changes are not instant.
-- **Flight speed adjustment** with keys `1`–`9` and `0` (from 1x to 60x; `0` = 3x the `9` speed).
+- **Flight speed adjustment** with keys `1`–`4`: `1` = 1x (normal), `2` = 10x, `3` = 20x, `4` = 60x.
 - **On-screen notification**: after the toggle sequence a popup `Free Flight: ON` / `Free Flight: OFF` appears at the top of the game window for a couple of seconds.
 - **Character invisibility**: while free flight is active in a stage, the character models, their shadows and the shimmering aura/sphere effect around them are not drawn.
 - **Immunity to deadly surfaces below the level**: while flight is enabled, the character does not die from death collisions (`xx.cl`) below the level. At the same time **the Goal Ring keeps working** — the level can be completed as usual. When flight is turned off or you leave the level, normal death from falling returns.
@@ -52,10 +52,10 @@ After entering, the log (`SonicHeroes.FreeFlight.log`) records `free flight ENAB
 | Strafe left / right | **←** / **→** |
 | Ascend | **Space** (Jump) or **LMB** |
 | Descend | **X** (Action) or **RMB** |
-| Flight speed | **1** — 1.0x, **2** — 1.25x, **3** — 1.5x, **4** — 1.75x, **5** — 2.0x, **6** — 2.5x, **7** — 3.0x, **8** — 10x, **9** — 20x, **0** — 60x (top-row digits or NumPad) |
+| Flight speed | **1** — 1.0x (normal), **2** — 10x, **3** — 20x, **4** — 60x (top-row digits only) |
 | Exit the mode | The same sequence on the File Select screen |
 
-Base flight parameters: horizontal speed 42 units/s, vertical (Space/X, LMB/RMB) 30 units/s, mouse sensitivity 0.0022 rad/pixel. The speed multiplier `1`–`9`, `0` applies to all speed components.
+Base flight parameters: horizontal speed 42 units/s, vertical (Space/X, LMB/RMB) 30 units/s, mouse sensitivity 0.0022 rad/pixel. The speed multiplier `1`–`4` applies to all speed components.
 
 > Mouse: LMB = ascend, RMB = descend work only when flight mode is active in a level and only inside the game window.
 
@@ -138,7 +138,7 @@ The output is `SonicHeroes.FreeFlight.asi` and `SonicHeroes.FreeFlightMouse.asi`
 - **Свободный полёт** лидера команды в любом уровне: движение в любом направлении по взгляду камеры, полёт сквозь стены и за пределы уровня.
 - **Вид от первого лица**: камера ставится на место персонажа и вращается мышью (обзор по yaw/pitch), курсор мыши на время полёта скрывается.
 - **Плавное ускорение/торможение** — скорость меняется не рывком.
-- **Регулировка скорости полёта** клавишами `1`–`9` и `0` (от 1x до 60x; `0` = в 3 раза быстрее `9`).
+- **Регулировка скорости полёта** клавишами `1`–`4`: `1` = 1x (обычная), `2` = 10x, `3` = 20x, `4` = 60x.
 - **Уведомление на экране**: после ввода последовательности вверху окна игры на пару секунд появляется всплывающая плашка `Free Flight: ON` / `Free Flight: OFF`.
 - **Невидимость персонажей**: пока полёт активен в уровне, модели персонажей, их тени и переливающийся эффект-сфера вокруг них не отрисовываются.
 - **Иммунитет к смертельным поверхностям под уровнем**: пока полёт включён, персонаж не умирает от death-коллизий (`xx.cl`) под уровнем. При этом **конечное кольцо (Goal Ring) продолжает работать** — уровень можно завершить как обычно. При выключении полёта/выходе из уровня обычная смерть от падения возвращается.
@@ -181,10 +181,10 @@ The output is `SonicHeroes.FreeFlight.asi` and `SonicHeroes.FreeFlightMouse.asi`
 | Стрейф влево / вправо | **←** / **→** |
 | Подъём | **Пробел** (Jump) или **ЛКМ** |
 | Спуск | **X** (Action) или **ПКМ** |
-| Скорость полёта | **1** — 1.0x, **2** — 1.25x, **3** — 1.5x, **4** — 1.75x, **5** — 2.0x, **6** — 2.5x, **7** — 3.0x, **8** — 10x, **9** — 20x, **0** — 60x (основные цифры или NumPad) |
+| Скорость полёта | **1** — 1.0x (обычная), **2** — 10x, **3** — 20x, **4** — 60x (только основные цифры) |
 | Выход из режима | Та же последовательность на экране выбора файла сохранения |
 
-Базовые параметры полёта: горизонтальная скорость 42 ед./с, вертикальная (Пробел/X, ЛКМ/ПКМ) 30 ед./с, чувствительность мыши 0.0022 рад/пиксель. Множитель скорости `1`–`9`, `0` применяется ко всем составляющим скорости.
+Базовые параметры полёта: горизонтальная скорость 42 ед./с, вертикальная (Пробел/X, ЛКМ/ПКМ) 30 ед./с, чувствительность мыши 0.0022 рад/пиксель. Множитель скорости `1`–`4` применяется ко всем составляющим скорости.
 
 > Мышь: ЛКМ = подъём, ПКМ = спуск работают только когда режим полёта активен в уровне и только в окне игры.
 
