@@ -126,16 +126,6 @@ The output is `SonicHeroes.FreeFlight.asi` and `SonicHeroes.FreeFlightMouse.asi`
 
 ---
 
-## Known limitations
-
-- The mod is tied to a specific version of `Tsonic_win.exe` (addresses and byte signatures are checked at load time; on mismatch the hooks are not installed and the log will contain `init: failed to install one or more hooks`). A different EXE version will require recalculating the addresses.
-- Character invisibility only applies in a stage while free flight is active; in menus and on the team selection screen the character models are still shown.
-- The mode is not saved between game launches.
-- The mod has not been tested in network/multiplayer modes or on other versions of the game.
-
----
----
-
 # Sonic Heroes — Free Flight Mod (RU)
 
 Мод для PC-версии **Sonic Heroes** (`Tsonic_win.exe`), добавляющий режим свободного полёта от первого лица с управлением мышью и клавиатурой. Работает как ASI-плагин: подгружается игрой при старте, файлы самой игры не изменяет.
@@ -261,12 +251,3 @@ build.bat
 ```
 
 На выходе получаются `SonicHeroes.FreeFlight.asi` и `SonicHeroes.FreeFlightMouse.asi` (рядом с исходниками). Флаги: `-m32 -shared -O2 -fno-exceptions -fno-rtti -mno-sse -mno-mmx -static-libgcc -static-libstdc++`.
-
----
-
-## Известные ограничения
-
-- Мод привязан к конкретной версии `Tsonic_win.exe` (адреса и байтовые сигнатуры проверяются при загрузке; при несовпадении хуки не ставятся, в логе будет `init: failed to install one or more hooks`). Для другой версии EXE потребуется пересчёт адресов.
-- Невидимость персонажей действует только в уровне при активном полёте; в меню и на экране выбора команды модели персонажей по-прежнему видны.
-- Режим не сохраняется между запусками игры.
-- В сетевых/мультиплеерных режимах и на других версиях игры мод не проверялся.
