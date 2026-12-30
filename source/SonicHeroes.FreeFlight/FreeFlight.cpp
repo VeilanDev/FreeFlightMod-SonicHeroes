@@ -761,6 +761,160 @@ static int ClumpRenderHook(uintptr_t clump, uintptr_t caller)
     return 1;
 }
 
+// -----------------------------------------------------------------------------
+// On-screen popup notification shown when the toggle sequence is entered
+// (a small topmost click-through overlay window; no game rendering hooks).
+// -----------------------------------------------------------------------------
+struct ToastData
+{
+    HFONT font;
+    int enabled;
+    char text[64];
+};
+
+static volatile LONG g_toastGen = 0;
+
+static LRESULT CALLBACK ToastWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    ToastData* td = (ToastData*)(LONG_PTR)GetWindowLongA(hwnd, GWL_USERDATA);
+    switch (msg)
+    {
+    case WM_CREATE:
+        SetWindowLongA(hwnd, GWL_USERDATA,
+                       (LONG)(LONG_PTR)((CREATESTRUCTA*)lParam)->lpCreateParams);
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT:
+    {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        HBRUSH bg = CreateSolidBrush(RGB(16, 18, 26));
+        FillRect(dc, &rc, bg);
+        DeleteObject(bg);
+        HBRUSH border = CreateSolidBrush((td && td->enabled) ? RGB(70, 220, 120) : RGB(255, 150, 60));
+        RECT b = rc;
+        InflateRect(&b, -2, -2);
+        FrameRect(dc, &b, border);
+        DeleteObject(border);
+        HGDIOBJ oldFont = NULL;
+        if (td && td->font)
+            oldFont = SelectObject(dc, td->font);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(240, 244, 255));
+        DrawTextA(dc, (td ? td->text : ""), -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        if (oldFont)
+            SelectObject(dc, oldFont);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_NCHITTEST:
+        return HTTRANSPARENT;
+    }
+    return DefWindowProcA(hwnd, msg, wParam, lParam);
+}
+
+static DWORD WINAPI ToastThreadProc(LPVOID param)
+{
+    LONG v = (LONG)(intptr_t)param;
+    LONG gen = v >> 1;
+    int enabled = (int)(v & 1);
+    if (gen != g_toastGen)
+        return 0;
+
+    WNDCLASSA wc;
+    ZeroMemory(&wc, sizeof(wc));
+    wc.lpfnWndProc = ToastWndProc;
+    wc.hInstance = g_hinst;
+    wc.lpszClassName = "SonicHeroesFreeFlightToast";
+    RegisterClassA(&wc); // fails harmlessly if the class is already registered
+
+    ToastData td;
+    ZeroMemory(&td, sizeof(td));
+    td.enabled = enabled;
+    lstrcpynA(td.text, enabled ? "Free Flight: ON" : "Free Flight: OFF", sizeof(td.text));
+
+    HDC screen = GetDC(NULL);
+    int dpiY = screen ? GetDeviceCaps(screen, LOGPIXELSY) : 96;
+    if (dpiY <= 0)
+        dpiY = 96;
+    td.font = CreateFontA(-MulDiv(22, dpiY, 96), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                          DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                          CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+    SIZE sz;
+    sz.cx = 0;
+    sz.cy = 0;
+    if (screen)
+    {
+        HGDIOBJ old = td.font ? SelectObject(screen, td.font) : NULL;
+        GetTextExtentPoint32A(screen, td.text, lstrlenA(td.text), &sz);
+        if (old)
+            SelectObject(screen, old);
+        ReleaseDC(NULL, screen);
+    }
+    int w = sz.cx + MulDiv(64, dpiY, 96);
+    if (w < 260)
+        w = 260;
+    int h = (sz.cy > 22 ? sz.cy : 22) + MulDiv(34, dpiY, 96);
+
+    // Top-center of the foreground (game) window's client area.
+    int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
+    int y = MulDiv(64, dpiY, 96);
+    HWND fg = GetForegroundWindow();
+    if (fg)
+    {
+        RECT cr;
+        if (GetClientRect(fg, &cr))
+        {
+            POINT p;
+            p.x = 0;
+            p.y = 0;
+            ClientToScreen(fg, &p);
+            x = p.x + ((cr.right - cr.left) - w) / 2;
+            y = p.y + MulDiv(48, dpiY, 96);
+        }
+    }
+
+    HWND hwnd = CreateWindowExA(
+        WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        "SonicHeroesFreeFlightToast", td.text, WS_POPUP,
+        x, y, w, h, NULL, NULL, g_hinst, &td);
+    if (hwnd)
+    {
+        SetLayeredWindowAttributes(hwnd, 0, 238, LWA_ALPHA);
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        UpdateWindow(hwnd);
+        DWORD start = GetTickCount();
+        MSG m;
+        while (GetTickCount() - start < 2600 && gen == g_toastGen)
+        {
+            while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
+            {
+                if (m.message == WM_QUIT)
+                    break;
+                TranslateMessage(&m);
+                DispatchMessageA(&m);
+            }
+            Sleep(10);
+        }
+        DestroyWindow(hwnd);
+    }
+    if (td.font)
+        DeleteObject(td.font);
+    return 0;
+}
+
+static void ShowToast(bool enabled)
+{
+    LONG gen = InterlockedIncrement(&g_toastGen);
+    LONG param = (gen << 1) | (enabled ? 1 : 0);
+    HANDLE t = CreateThread(NULL, 0, ToastThreadProc, (LPVOID)(intptr_t)param, 0, NULL);
+    if (t)
+        CloseHandle(t);
+}
+
 // Remove bits from the held/pressed state of every processed input copy.
 static void ConsumeInput(int controller, uint32_t mask)
 {
@@ -866,6 +1020,7 @@ static void TickHook(uintptr_t obj)
             pos = 0;
             g_seqLastTick = now;
             Log(newValue ? "free flight ENABLED" : "free flight DISABLED");
+            ShowToast(newValue != 0);
         }
         else if (pressed & (DIR_MASK | BTN_JUMP | BTN_START | BTN_FORML | BTN_FORMR))
         {
