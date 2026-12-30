@@ -16,6 +16,8 @@
 //     Action (X) / RMB   - gentle descend
 //     Number keys 1..4     - flight speed multiplier (1 = base speed,
 //                            2 = 10x, 3 = 20x, 4 = 60x)
+//     Number key 0         - finish the current level immediately
+//     (digits are top-row only; NumPad is left untouched)
 // The mouse cursor is hidden while free flight is active in a stage.
 // While active, the player is immune to the death collision planes (xx.cl)
 // below the stage; the goal ring that finishes the stage still works normally.
@@ -55,6 +57,9 @@ enum : uint32_t
     RVA_WORLD_ATOMIC_CALL1 = 0x66A319 - 0x400000, // RpWorldRender sector callback: call [esi+0x48] + add esp,4
     RVA_WORLD_ATOMIC_CALL2 = 0x66A373 - 0x400000, // same, second atomic list
     RVA_EFFECT_RENDER   = 0x62F9A0 - 0x400000, // character effect renderer (jump aura/sphere) called from TDisp
+    RVA_ACTION          = 0x8D66E8 - 0x400000, // global ACTION Action (stage flow state machine)
+    RVA_SET_GOAL_ACTION = 0x404440 - 0x400000, // ACTION::SetGoalAction (fastcall: ecx=team index, edx=ACTION*)
+    RVA_PARAM_VICTORY   = 0x9DD6BC - 0x400000, // per-team victory count bytes used by the results screen
 };
 // Atomic callbacks are also invoked directly by the world renderer for atomics
 // attached to world sectors (0x66A319 / 0x66A373), bypassing RpClumpRender.
@@ -118,6 +123,7 @@ enum : uint32_t
     PLAYER_EXTRA_CLUMP  = 0x958, // RpClump* alternate/extra character clump
     PLAYER_CLUMP_ARRAY  = 0x9D8, // RpClump*[10] character form clumps (0x9D8..0x9FC)
     MODEL_MAIN_CLUMP    = 0x3C,  // inside PLAYER_MODEL_OBJECT: RpClump* drawn by its Render()
+    PLAYER_INDEX        = 0xBE,  // byte player/team slot index (0..3)
 };
 // Team object (TObjTeam) offsets
 enum : uint32_t
@@ -1033,6 +1039,31 @@ static void TickHook(uintptr_t obj)
     g_seqPos = pos;
 }
 
+// Finish the current stage as if the Goal Ring was reached.  The game's own
+// goal-hit code calls ACTION::SetGoalAction(teamIndex, &Action) and bumps the
+// per-team victory count; we do the same (only while an action is running).
+static bool g_finishHeld = false;
+
+static void TryTriggerGoalFinish(uintptr_t leader)
+{
+    uintptr_t action = g_base + RVA_ACTION;
+    int state = (int)Rd32(action + 8);
+    if (state != 5 && state != 0xa)
+        return;
+    int teamIndex = (int)Rd8(leader + PLAYER_INDEX);
+    if (teamIndex < 0 || teamIndex > 3)
+        return;
+    typedef void (__fastcall *SetGoalActionFn)(int, uintptr_t);
+    SetGoalActionFn setGoalAction = (SetGoalActionFn)(g_base + RVA_SET_GOAL_ACTION);
+    setGoalAction(teamIndex, action);
+    uint8_t* victory = (uint8_t*)(g_base + RVA_PARAM_VICTORY);
+    int v = (int)victory[teamIndex] + 1;
+    if (v < 0) v = 0;
+    if (v > 2) v = 2;
+    victory[teamIndex] = (uint8_t)v;
+    Log("key 0: stage finish triggered");
+}
+
 // -----------------------------------------------------------------------------
 // Free-flight movement + first-person camera
 // -----------------------------------------------------------------------------
@@ -1051,6 +1082,7 @@ static void CameraUpdateHook()
     {
         g_flight.initialized = false;
         g_mouseValid = false;
+        g_finishHeld = false;
         SetCursorHidden(false);
         SetNoDeathFromFall(false);
         ClearHiddenClumps();
@@ -1062,6 +1094,7 @@ static void CameraUpdateHook()
     {
         g_flight.initialized = false;
         g_mouseValid = false;
+        g_finishHeld = false;
         SetCursorHidden(false);
         SetNoDeathFromFall(false);
         ClearHiddenClumps();
@@ -1148,6 +1181,13 @@ static void CameraUpdateHook()
         Log(kSpeedLog[g_speedLevel]);
     }
     float speedMul = kSpeedMultipliers[g_speedLevel];
+
+    // Key 0 (top row only, NumPad untouched): finish the current stage right
+    // away, like touching the Goal Ring.
+    bool finishHeld = (GetAsyncKeyState(0x30) & 0x8000) != 0;
+    if (finishHeld && !g_finishHeld)
+        TryTriggerGoalFinish(leader);
+    g_finishHeld = finishHeld;
 
     // Teleport/respawn detection: snap the flight position to the game.
     float dx = pos[0] - g_flight.pos.x;

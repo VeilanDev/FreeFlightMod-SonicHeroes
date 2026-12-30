@@ -10,6 +10,7 @@ A mod for the PC version of **Sonic Heroes** (`Tsonic_win.exe`) that adds a firs
 - **First-person view**: the camera is placed at the character's position and rotated with the mouse (yaw/pitch look), the mouse cursor is hidden while flying.
 - **Smooth acceleration/braking** — speed changes are not instant.
 - **Flight speed adjustment** with keys `1`–`4`: `1` = 1x (normal), `2` = 10x, `3` = 20x, `4` = 60x.
+- **Instant level finish**: press key `0` in flight to complete the current level immediately, as if you reached the Goal Ring (top-row digits only, NumPad is untouched).
 - **On-screen notification**: after the toggle sequence a popup `Free Flight: ON` / `Free Flight: OFF` appears at the top of the game window for a couple of seconds.
 - **Character invisibility**: while free flight is active in a stage, the character models, their shadows and the shimmering aura/sphere effect around them are not drawn.
 - **Immunity to deadly surfaces below the level**: while flight is enabled, the character does not die from death collisions (`xx.cl`) below the level. At the same time **the Goal Ring keeps working** — the level can be completed as usual. When flight is turned off or you leave the level, normal death from falling returns.
@@ -53,6 +54,7 @@ After entering, the log (`SonicHeroes.FreeFlight.log`) records `free flight ENAB
 | Ascend | **Space** (Jump) or **LMB** |
 | Descend | **X** (Action) or **RMB** |
 | Flight speed | **1** — 1.0x (normal), **2** — 10x, **3** — 20x, **4** — 60x (top-row digits only) |
+| Finish the level | **0** (top-row digit only, completes the level like the Goal Ring) |
 | Exit the mode | The same sequence on the File Select screen |
 
 Base flight parameters: horizontal speed 42 units/s, vertical (Space/X, LMB/RMB) 30 units/s, mouse sensitivity 0.0022 rad/pixel. The speed multiplier `1`–`4` applies to all speed components.
@@ -139,6 +141,7 @@ The output is `SonicHeroes.FreeFlight.asi` and `SonicHeroes.FreeFlightMouse.asi`
 - **Вид от первого лица**: камера ставится на место персонажа и вращается мышью (обзор по yaw/pitch), курсор мыши на время полёта скрывается.
 - **Плавное ускорение/торможение** — скорость меняется не рывком.
 - **Регулировка скорости полёта** клавишами `1`–`4`: `1` = 1x (обычная), `2` = 10x, `3` = 20x, `4` = 60x.
+- **Мгновенное завершение уровня**: клавиша `0` в полёте сразу завершает текущий уровень, как будто достигнут Goal Ring (только верхний ряд цифр, NumPad не затрагивается).
 - **Уведомление на экране**: после ввода последовательности вверху окна игры на пару секунд появляется всплывающая плашка `Free Flight: ON` / `Free Flight: OFF`.
 - **Невидимость персонажей**: пока полёт активен в уровне, модели персонажей, их тени и переливающийся эффект-сфера вокруг них не отрисовываются.
 - **Иммунитет к смертельным поверхностям под уровнем**: пока полёт включён, персонаж не умирает от death-коллизий (`xx.cl`) под уровнем. При этом **конечное кольцо (Goal Ring) продолжает работать** — уровень можно завершить как обычно. При выключении полёта/выходе из уровня обычная смерть от падения возвращается.
@@ -182,6 +185,7 @@ The output is `SonicHeroes.FreeFlight.asi` and `SonicHeroes.FreeFlightMouse.asi`
 | Подъём | **Пробел** (Jump) или **ЛКМ** |
 | Спуск | **X** (Action) или **ПКМ** |
 | Скорость полёта | **1** — 1.0x (обычная), **2** — 10x, **3** — 20x, **4** — 60x (только основные цифры) |
+| Завершить уровень | **0** (только основная цифра, завершает уровень как Goal Ring) |
 | Выход из режима | Та же последовательность на экране выбора файла сохранения |
 
 Базовые параметры полёта: горизонтальная скорость 42 ед./с, вертикальная (Пробел/X, ЛКМ/ПКМ) 30 ед./с, чувствительность мыши 0.0022 рад/пиксель. Множитель скорости `1`–`4` применяется ко всем составляющим скорости.
